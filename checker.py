@@ -1,66 +1,135 @@
-"""A conservative, lexical claim checker. Run with REFERENCE and ANSWER arguments."""
+"""Compare answer statements with reference text using local lexical rules."""
 
 import argparse
+from difflib import SequenceMatcher
 import json
 import re
 
 
 STOP_WORDS = set(
     "a an the is are was were be been being to of in on at for and or it its "
-    "this that with by from as can may will should must".split()
+    "this that with by from as can may will should must you your".split()
+)
+# Small vocabulary of related event forms, not a general synonym dictionary.
+ALIASES = {
+    "payment": "pay", "submission": "submit", "delivery": "deliver",
+    "renewal": "renew", "registration": "register", "cancellation": "cancel",
+    "overdue": "late", "purchase": "buy", "purchases": "buys",
+}
+CAUSE = {"trigger", "triggers", "cause", "causes", "incur", "incurs", "activate", "activates"}
+EFFECT = {"applied", "imposed", "charged", "activated", "assessed"}
+QUALIFIERS = set(
+    "may might could can sometimes usually always never only unless except "
+    "must should optional required before after until within during".split()
 )
 
 
 def statements(text):
-    """Split on sentence boundaries, semicolons and newlines."""
-    return [part.strip() for part in re.split(r"(?<=[.!?])\s+|[;\n]+", text) if part.strip()]
-
-
-def tokens(text):
-    return re.findall(r"\d+(?:\.\d+)?|[^\W\d_]+(?:'[^\W\d_]+)?", text.lower().replace("’", "'"))
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|[;\n]+", text) if s.strip()]
 
 
 def normalized(text):
     return " ".join(text.lower().replace("’", "'").split()).removesuffix(".")
 
 
+def tokens(text):
+    return re.findall(r"[+-]?\d+(?:\.\d+)?%?|[^\W\d_]+(?:'[^\W\d_]+)?", normalized(text))
+
+
 def negated(words):
     return any(w in {"no", "not", "never", "cannot"} or w.endswith("n't") for w in words)
 
 
-def conflicts(left, right):
-    """Treat mismatched explicit negation or numbers as unsafe matches."""
-    if negated(left) != negated(right):
+def numbers(words):
+    return {w for w in words if re.search(r"\d", w)}
+
+
+def canonical(text):
+    """Preserve order, punctuation and qualifiers when replacing related words."""
+    return re.sub(r"\w+", lambda m: ALIASES.get(m[0], m[0]), normalized(text))
+
+
+def event_terms(words):
+    """Keep timing constraints and reduce a missed deadline to a late action."""
+    terms = set(words) - STOP_WORDS
+    for i, word in enumerate(words[:-2]):
+        if word in {"fail", "fails", "failed"} and words[i + 1] == "to":
+            tail = words[i + 3:]
+            if "by" in tail and {"deadline", "due"} & set(tail[tail.index("by") + 1:]):
+                return (set(words[:i]) - STOP_WORDS) | {"late", words[i + 2]}
+    return terms
+
+
+def conditional_match(source, claim):
+    """Compare effect and condition independently, keeping the first alternative."""
+    split = next((i for i, w in enumerate(source) if w in {"if", "when"}), None)
+    cause = next((i for i, w in enumerate(claim) if w in CAUSE), None)
+    if not split or cause is None:
+        return False
+    result, condition = source[:split], source[split + 1:]
+    if not EFFECT.intersection(result) or negated(source) or negated(claim):
+        return False
+    if QUALIFIERS.intersection(source) != QUALIFIERS.intersection(claim):
+        return False
+    if numbers(source) != numbers(claim):
+        return False
+    if "or" in condition:
+        condition = condition[:condition.index("or")]
+    # Accept both "event causes effect" and "actor triggers effect for event".
+    before, after = claim[:cause], claim[cause + 1:]
+    if "for" in after:
+        if not (set(before) - STOP_WORDS) <= set(source):
+            return False
+        boundary = after.index("for")
+        before, after = after[boundary + 1:], after[:boundary]
+    effect = set(result) - STOP_WORDS - EFFECT - {"also"}
+    event = event_terms(condition)
+    return (bool(effect) and len(event) >= 2 and effect == set(after) - STOP_WORDS
+            and event == event_terms(before))
+
+
+def overlaps(source, clause):
+    left = [w for w in source if w not in STOP_WORDS]
+    right = [w for w in clause if w not in STOP_WORDS]
+    shared = set(left) & set(right)
+    if len(shared) >= 2 and 2 * len(shared) >= max(len(set(left)), len(set(right))):
         return True
-    left_numbers = {word for word in left if word[0].isdigit()}
-    right_numbers = {word for word in right if word[0].isdigit()}
-    return bool(left_numbers and right_numbers and left_numbers != right_numbers)
+    # A short clause can be embedded in a much longer source statement.
+    match = SequenceMatcher(None, left, right, autojunk=False).find_longest_match()
+    return len(shared) >= 4 and match.size >= 4 and 2 * match.size >= len(right)
+
+
+def compare(statement, claim):
+    if canonical(statement) == canonical(claim):
+        return "supported"
+    source = tokens(canonical(statement))
+    answer = tokens(canonical(claim))
+    if conditional_match(source, answer):
+        return "supported"
+    for clause in re.split(r"\b(?:but|however|yet|although|whereas)\b", claim, flags=re.I):
+        words = tokens(canonical(clause))
+        if negated(source) != negated(words):
+            continue
+        if numbers(source) and numbers(words) and numbers(source) != numbers(words):
+            continue
+        if overlaps(source, words):
+            return "partial"
+    return "unsupported"
 
 
 def check(reference, answer):
-    """Return one verdict and its best matching reference statement per answer claim."""
-    references = [(statement, tokens(statement)) for statement in statements(reference)]
+    """Return one verdict per statement. Full support takes priority."""
+    references = statements(reference)
     results = []
     for claim in statements(answer):
-        claim_tokens = tokens(claim)
         verdict, evidence = "unsupported", None
-        if claim_tokens:
-            for statement, reference_tokens in references:
-                if normalized(claim) == normalized(statement):
-                    verdict, evidence = "supported", statement
-                    break
-            else:
-                claim_terms = set(claim_tokens) - STOP_WORDS
-                best_score = 0
-                for statement, reference_tokens in references:
-                    if conflicts(claim_tokens, reference_tokens):
-                        continue
-                    reference_terms = set(reference_tokens) - STOP_WORDS
-                    shared = claim_terms & reference_terms
-                    score = len(shared) / max(len(claim_terms), len(reference_terms), 1)
-                    if len(shared) >= 2 and score >= 0.5 and score > best_score:
-                        best_score = score
-                        verdict, evidence = "partial", statement
+        for statement in references:
+            match = compare(statement, claim)
+            if match == "supported":
+                verdict, evidence = match, statement
+                break
+            if match == "partial" and evidence is None:
+                verdict, evidence = match, statement
         results.append({"claim": claim, "verdict": verdict, "evidence": evidence})
     return results
 

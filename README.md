@@ -17,44 +17,54 @@ The CLI prints a JSON array in answer order. Each item contains the original
 
 ## How it decides
 
-Both inputs split at semicolons, newlines, and sentence punctuation followed
-by whitespace. The checker compares each claim with individual statements so
-words from unrelated parts of the reference cannot add up to a match.
+Each sentence, semicolon-delimited segment or line gets one verdict. The
+checker compares it against one reference statement at a time. A full match
+wins over a partial one. Ties use the first matching statement.
 
-* **supported** requires a complete statement match after normalizing case,
-  whitespace, curly apostrophes and a final period.
-* **partial** flags a possible match for review. Remove common words and count
-  distinct shared terms. Require at least two and at least half the size of
-  the larger term set. Keep the highest score, breaking ties by reference order.
-  Skip candidates if only one side has an explicit negation or both contain
-  numbers but their sets of numeric tokens differ.
-* **unsupported** means neither rule found a match. It does not establish falsity.
+* **supported** means the texts match after normalizing case, whitespace,
+  apostrophes, a final period and a short list of related words. A separate
+  rule handles conditional consequences. It compares the effect and event
+  separately, so a missed deadline can match a late action. It requires
+  matching sets of numbers and recognized qualifiers and rejects explicit
+  negation in this rule.
+* **partial** means some wording merits review. Contrast words such as
+  `but` split the answer internally so a grounded clause can still be found
+  beside an unsupported addition. A clause needs two shared distinct content
+  words covering at least half the larger vocabulary, or four shared distinct
+  words plus a consecutive match of at least four content words covering
+  half the clause. Opposing negation or differing numbers present on both
+  sides disqualify that clause.
+* **unsupported** means no rule found enough evidence. The claim may still
+  be true.
 
-## Tests and cases
+## Run the tests
 
-Run `python -m unittest -v` from this directory. Two structural tests check
-empty input, ordering, repeatability and evidence. The case test **skips**
-while [cases.json](cases.json) is empty.
+```sh
+python -m unittest -v
+```
 
-Replace `[]` with a JSON array of three original objects. Each needs these fields.
+[test_checker.py](test_checker.py) checks output structure and runs the three
+cases in [cases.json](cases.json). Each object has a `reference`, an `answer`
+and an `expected` array of verdicts in claim order. [test_matching.py](test_matching.py)
+contains separate synthetic regression checks.
 
-| Field | Type | Meaning |
+| Reference excerpt source | Expected | Why |
 | --- | --- | --- |
-| `reference` | nonempty string | Source text |
-| `answer` | nonempty string | Text to check |
-| `expected` | array of strings | One verdict per claim in answer order |
-
-Cover `supported`, `partial` and `unsupported` across the three cases. Choose
-expected labels independently before running the checker. The test compares
-the entire ordered list, so extra or missing claims also fail.
+| Starlink, Change Fee | supported | The deadline and consequence match within the commitment period. |
+| GitHub Actions, usage metrics | partial | The tracking clause matches. The excerpt gives no free month. |
+| Stripe, economic infrastructure | unsupported | A shared company name and verb give too little evidence for the construction claim. |
 
 ## Limits
 
-Paraphrases can be missed. Shared vocabulary can hide reversed roles or
-different units. The number check ignores signs and currency. Negation is
-detected by word presence without considering its scope. A compound sentence
-can contain several facts, and an adjacent sentence may impose a condition
-that the checker misses. It does not detect omissions.
+The rules were developed with these cases in view. Passing them does not
+measure accuracy on unseen text. The word list misses many paraphrases and
+can conflate different senses of a word. Overlap can flag reversed roles as
+partial. Negation and numbers are checked without understanding their scope.
 
-The overlap threshold is a heuristic. A useful next step would be to measure
-false matches and misses on independently labeled cases before changing it.
+The conditional rule handles a limited set of sentence forms and uses only
+the first alternative after an if/when condition. It checks whether an actor
+is mentioned anywhere in the sentence, so it can misattribute an action.
+The deadline shortcut drops details of the object and deadline. It can
+overgeneralize a narrow policy. The checker also misses conditions in adjacent
+sentences and does not detect omitted facts. A useful next test set would vary
+actors, exceptions and deadlines independently while keeping most wording fixed.

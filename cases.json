@@ -1,1 +1,23 @@
-[]
+[
+  {
+    "reference": "Change Fee. During the Commitment Period, if you take any action to change the Services specified in the Order, a CHF 329 change fee will be immediately applied to your current payment method (“Change Fee”). Your actions that change the Services include but are not limited to cancelling a service plan, changing to a different service plan, changing your service address, and transferring the Services or Kit to another person. The Change Fee will also be applied if, during the Commitment Period, you fail to pay any fee for Services by the due date specified on the invoice, or Starlink terminates this Agreement for a breach of your obligations under this Agreement. The Change Fee will be reduced by an equal amount each month over the Commitment Period. For example, the Change Fee in any given month is equal to the Change Fee multiplied by the number of months remaining in Commitment Period divided by 12.",
+    "answer": "The Starlink triggers a change fee for late payment during the commitment period.",
+    "expected": [
+      "supported"
+    ]
+  },
+  {
+    "reference": "GitHub Actions usage metrics: Usage metrics help you track how many minutes your workflows and jobs consume. You can use this data to understand the cost of running Actions and ensure you're staying within your plan limits. This is especially useful for identifying high-usage workflows or repositories.",
+    "answer": "Usage metrics help you track the usage but the usage is free for one month, afterwards the usage starts taking into effect",
+    "expected": [
+      "partial"
+    ]
+  },
+  {
+    "reference": "Stripe builds economic infrastructure for the internet that enables businesses to accept payments and access other financial services. We want to make it easier for businesses of all kinds – from large enterprises to small businesses – to start, run and grow. We aim for our platform to be broadly accessible, just like other forms of infrastructure, such as roads or telecommunications networks.",
+    "answer": "Stripe builds construction sites and then use the construction materials to expand the business among the network",
+    "expected": [
+      "unsupported"
+    ]
+  }
+]
